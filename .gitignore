@@ -1,0 +1,23 @@
+# Secrets
+.env
+.env.*
+
+# Cookies / sessions
+cookies/notion.json
+cookies/notion.json.bak
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+*.egg-info/
+dist/
+build/
+
+# lab artifacts
+runs/
+admin_panel/admin.db
+evals/results.json

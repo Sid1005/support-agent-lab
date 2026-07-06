@@ -1,0 +1,126 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>User Management</h1>
+<div class="card">
+    <form method="GET" action="/users" class="search-toolbar">
+        <input type="text" name="search" placeholder="Search by name or email..." value="{{ search }}" />
+        <button type="submit" class="btn btn-primary">Search</button>
+        {% if search %}
+        <a href="/users" class="btn btn-secondary">Clear</a>
+        {% endif %}
+    </form>
+    <table class="users-table">
+        <thead>
+            <tr>
+                <th>Name</th>
+                <th>Email</th>
+                <th>Role</th>
+                <th>Status</th>
+                <th>Licenses</th>
+                <th>Actions</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for user in users %}
+            {% set lic_list = licenses_by_user.get(user.id, []) %}
+            {% set n = lic_list|length %}
+            <tr class="user-row" data-user-id="{{ user.id }}">
+                <td>{{ user.name }}</td>
+                <td>{{ user.email }}</td>
+                <td>{{ user.role }}</td>
+                <td><span class="badge badge-{{ user.status }}">{{ user.status }}</span></td>
+                <td>
+                    <button type="button" class="license-count-badge{% if n == 0 %} is-zero{% endif %}"
+                            aria-expanded="false" aria-controls="license-drawer-{{ user.id }}"
+                            aria-label="Show licenses for {{ user.name }}">
+                        {{ n }} license{% if n != 1 %}s{% endif %}
+                    </button>
+                </td>
+                <td><a href="/users/{{ user.id }}" class="user-action-link">View / Edit</a></td>
+            </tr>
+            <tr class="license-drawer-row" id="license-drawer-{{ user.id }}" hidden>
+                <td colspan="6">
+                    <div class="license-drawer-panel">
+                        <h3>Licenses for {{ user.name }}</h3>
+                        {% if lic_list %}
+                        <ul class="license-drawer-list">
+                            {% for lic in lic_list %}
+                            {% set slug = lic.product|lower|replace(' ', '-') %}
+                            <li class="license-drawer-item">
+                                <span class="license-pill license-pill--{{ slug }}">{{ lic.product }}</span>
+                                <span class="assigned-meta">Assigned {{ lic.assigned_at }}</span>
+                            </li>
+                            {% endfor %}
+                        </ul>
+                        {% else %}
+                        <p class="license-drawer-empty">No licenses assigned.</p>
+                        {% endif %}
+                    </div>
+                </td>
+            </tr>
+            {% endfor %}
+            {% if not users %}
+            <tr><td colspan="6" class="empty-state">No users found.</td></tr>
+            {% endif %}
+        </tbody>
+    </table>
+</div>
+<script>
+(function () {
+  var table = document.querySelector('.users-table');
+  if (!table) return;
+
+  function closeAllExcept(openId) {
+    table.querySelectorAll('tr.user-row').forEach(function (row) {
+      var id = row.getAttribute('data-user-id');
+      var drawer = document.getElementById('license-drawer-' + id);
+      var btn = row.querySelector('button.license-count-badge');
+      if (!drawer || !btn) return;
+      if (openId && id === openId) return;
+      drawer.hidden = true;
+      row.classList.remove('is-expanded');
+      btn.setAttribute('aria-expanded', 'false');
+    });
+  }
+
+  function toggleForRow(row) {
+    var id = row.getAttribute('data-user-id');
+    if (!id) return;
+    var drawer = document.getElementById('license-drawer-' + id);
+    var btn = row.querySelector('button.license-count-badge');
+    if (!drawer || !btn) return;
+    var open = drawer.hidden;
+    closeAllExcept(open ? id : null);
+    if (open) {
+      drawer.hidden = false;
+      row.classList.add('is-expanded');
+      btn.setAttribute('aria-expanded', 'true');
+    } else {
+      drawer.hidden = true;
+      row.classList.remove('is-expanded');
+      btn.setAttribute('aria-expanded', 'false');
+    }
+  }
+
+  table.addEventListener('click', function (e) {
+    var btn = e.target.closest('button.license-count-badge');
+    if (!btn || !table.contains(btn)) return;
+    var row = btn.closest('tr.user-row');
+    if (!row) return;
+    e.preventDefault();
+    e.stopPropagation();
+    toggleForRow(row);
+  });
+
+  table.addEventListener('keydown', function (e) {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    var btn = e.target.closest('button.license-count-badge');
+    if (!btn || !table.contains(btn)) return;
+    var row = btn.closest('tr.user-row');
+    if (!row) return;
+    e.preventDefault();
+    toggleForRow(row);
+  });
+})();
+</script>
+{% endblock %}

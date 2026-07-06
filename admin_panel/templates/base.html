@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>IT Admin Panel</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --bg: #f1f5f9;
+            --surface: #ffffff;
+            --text: #0f172a;
+            --text-muted: #64748b;
+            --border: #e2e8f0;
+            --nav-bg: #0f172a;
+            --nav-link: #94a3b8;
+            --nav-link-hover: #f8fafc;
+            --primary: #2563eb;
+            --primary-hover: #1d4ed8;
+            --danger: #dc2626;
+            --success: #16a34a;
+            --warning: #d97706;
+            --radius: 10px;
+            --shadow: 0 1px 3px rgba(15, 23, 42, 0.08), 0 1px 2px rgba(15, 23, 42, 0.06);
+            --shadow-card: 0 4px 6px -1px rgba(15, 23, 42, 0.07), 0 2px 4px -2px rgba(15, 23, 42, 0.05);
+        }
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+            background: var(--bg);
+            color: var(--text);
+            line-height: 1.5;
+            min-height: 100vh;
+        }
+        nav {
+            background: var(--nav-bg);
+            color: #f8fafc;
+            padding: 14px 24px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+            box-shadow: var(--shadow);
+        }
+        nav a {
+            color: var(--nav-link);
+            text-decoration: none;
+            font-size: 14px;
+            font-weight: 500;
+            padding: 8px 12px;
+            border-radius: 8px;
+            transition: color 0.15s ease, background 0.15s ease;
+        }
+        nav a:hover, nav a.active {
+            color: var(--nav-link-hover);
+            background: rgba(248, 250, 252, 0.08);
+        }
+        nav .brand {
+            font-weight: 700;
+            font-size: 16px;
+            color: #f8fafc;
+            margin-right: 12px;
+            letter-spacing: -0.02em;
+        }
+        .container { max-width: 1000px; margin: 28px auto; padding: 0 20px; }
+        .card {
+            background: var(--surface);
+            border-radius: var(--radius);
+            padding: 22px 24px;
+            margin-bottom: 18px;
+            box-shadow: var(--shadow-card);
+            border: 1px solid var(--border);
+        }
+        h1 { font-size: 1.375rem; font-weight: 700; letter-spacing: -0.03em; margin-bottom: 18px; color: var(--text); }
+        h2 { font-size: 1.0625rem; font-weight: 600; margin-bottom: 14px; color: var(--text); }
+        table { width: 100%; border-collapse: collapse; }
+        th, td { text-align: left; padding: 12px 14px; border-bottom: 1px solid var(--border); font-size: 14px; }
+        th { font-weight: 600; color: var(--text-muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; }
+        tbody tr { transition: background 0.15s ease; }
+        tbody tr:hover { background: #f8fafc; }
+        tbody tr:last-child td { border-bottom: none; }
+        .users-table tbody tr.user-row.is-expanded { background: #eff6ff; box-shadow: inset 3px 0 0 var(--primary); }
+        .users-table tbody tr.license-drawer-row td {
+            padding: 0;
+            border-bottom: 1px solid var(--border);
+            background: #f8fafc;
+            vertical-align: top;
+        }
+        .users-table tbody tr.license-drawer-row:last-child td { border-bottom: none; }
+        .license-drawer-panel { padding: 16px 20px 18px 20px; }
+        .license-drawer-panel h3 { font-size: 13px; font-weight: 600; color: var(--text-muted); margin-bottom: 10px; text-transform: uppercase; letter-spacing: 0.04em; }
+        .license-drawer-empty { font-size: 14px; color: var(--text-muted); margin: 0; }
+        .license-drawer-list { list-style: none; display: flex; flex-direction: column; gap: 8px; }
+        .license-drawer-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-size: 14px; }
+        .license-drawer-item .assigned-meta { font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+        button.license-count-badge {
+            display: inline-flex; align-items: center; justify-content: center;
+            min-width: 7.25rem; padding: 6px 12px; border-radius: 8px;
+            font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums;
+            font-family: inherit; line-height: inherit;
+            background: #e0e7ff; color: #3730a3; border: 1px solid #c7d2fe;
+            cursor: pointer;
+            transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+        }
+        button.license-count-badge:hover { background: #c7d2fe; border-color: #a5b4fc; }
+        button.license-count-badge:focus-visible {
+            outline: 2px solid var(--primary); outline-offset: 2px;
+        }
+        button.license-count-badge:active { transform: scale(0.98); }
+        button.license-count-badge.is-zero { background: #f1f5f9; color: var(--text-muted); border-color: var(--border); }
+        button.license-count-badge.is-zero:hover { background: #e2e8f0; border-color: #cbd5e1; }
+        a { color: var(--primary); text-decoration: none; font-weight: 500; }
+        a:hover { text-decoration: underline; }
+        .btn {
+            display: inline-block;
+            padding: 9px 18px;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            font-size: 13px;
+            font-weight: 600;
+            font-family: inherit;
+            text-decoration: none;
+            transition: background 0.15s ease, opacity 0.15s ease, box-shadow 0.15s ease;
+        }
+        .btn:focus-visible {
+            outline: 2px solid var(--primary);
+            outline-offset: 2px;
+        }
+        .btn-primary { background: var(--primary); color: white; }
+        .btn-primary:hover { background: var(--primary-hover); }
+        .btn-danger { background: var(--danger); color: white; }
+        .btn-danger:hover { filter: brightness(1.05); }
+        .btn-warning { background: var(--warning); color: white; }
+        .btn-success { background: var(--success); color: white; }
+        .btn-success:hover { filter: brightness(1.05); }
+        .btn-secondary { background: #e2e8f0; color: #334155; }
+        .btn-secondary:hover { background: #cbd5e1; }
+        .btn-sm { font-size: 12px; padding: 5px 12px; }
+        input[type="text"], input[type="email"], input[type="password"], select {
+            padding: 10px 14px;
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            font-size: 14px;
+            font-family: inherit;
+            width: 100%;
+            max-width: 360px;
+            background: var(--surface);
+            color: var(--text);
+            transition: border-color 0.15s ease, box-shadow 0.15s ease;
+        }
+        input:focus-visible, select:focus-visible {
+            outline: none;
+            border-color: var(--primary);
+            box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
+        }
+        .form-group { margin-bottom: 16px; }
+        .form-group label { display: block; font-weight: 600; margin-bottom: 6px; font-size: 13px; color: var(--text-muted); }
+        .flash { padding: 14px 18px; border-radius: 8px; margin-bottom: 18px; font-size: 14px; border: 1px solid transparent; }
+        .flash-success { background: #ecfdf5; color: #065f46; border-color: #a7f3d0; }
+        .flash-error { background: #fef2f2; color: #991b1b; border-color: #fecaca; }
+        .flash-warning { background: #fffbeb; color: #92400e; border-color: #fde68a; }
+        .badge { display: inline-block; padding: 4px 10px; border-radius: 6px; font-size: 12px; font-weight: 600; }
+        .badge-active { background: #dcfce7; color: #166534; }
+        .badge-locked { background: #fee2e2; color: #991b1b; }
+        .badge-disabled { background: #64748b; color: #f8fafc; }
+        .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px; margin-bottom: 20px; }
+        .stat-card {
+            background: var(--surface);
+            border-radius: var(--radius);
+            padding: 18px 16px;
+            text-align: center;
+            box-shadow: var(--shadow-card);
+            border: 1px solid var(--border);
+            transition: transform 0.15s ease, box-shadow 0.15s ease;
+        }
+        .stat-card:hover { transform: translateY(-1px); box-shadow: 0 8px 16px -4px rgba(15, 23, 42, 0.1); }
+        .stat-card .number { font-size: 1.75rem; font-weight: 700; color: var(--text); letter-spacing: -0.03em; }
+        .stat-card .label { font-size: 12px; color: var(--text-muted); margin-top: 6px; font-weight: 500; }
+        .inline-form { display: inline; }
+        .actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+        .section { margin-top: 22px; }
+        .search-toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 18px; }
+        .empty-state { text-align: center; color: var(--text-muted); padding: 28px 16px; font-size: 14px; }
+        .stack-gap { margin-top: 12px; display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+        .password-reset-form { max-width: 400px; }
+        .password-reset-heading { font-size: 14px; font-weight: 600; margin-bottom: 6px; color: var(--text); }
+        .password-reset-hint { font-size: 13px; color: var(--text-muted); margin-bottom: 14px; line-height: 1.45; }
+        .actions-below-password { margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--border); }
+        .current-password-value {
+            display: inline-block; padding: 4px 10px; border-radius: 6px;
+            font-size: 13px; font-family: ui-monospace, monospace;
+            background: #f1f5f9; color: var(--text); border: 1px solid var(--border);
+            word-break: break-all;
+        }
+        .password-demo-note { display: block; font-size: 12px; color: var(--text-muted); margin-top: 6px; }
+        .license-pill {
+            display: inline-block; padding: 4px 10px; border-radius: 6px; font-size: 12px;
+            font-weight: 600; white-space: nowrap;
+            background: #f1f5f9; color: #475569;
+        }
+        .license-pill--slack-pro { background: #ede9fe; color: #5b21b6; }
+        .license-pill--office-365 { background: #ffedd5; color: #9a3412; }
+        .license-pill--github-enterprise { background: #e5e7eb; color: #111827; }
+        .license-pill--jira { background: #dbeafe; color: #1e40af; }
+        .license-pill--zoom-business { background: #e0f2fe; color: #0369a1; }
+        .license-pill--default { background: #f1f5f9; color: #475569; }
+        .none-label { color: var(--text-muted); font-size: 13px; }
+        .stat-card-highlight .number { color: var(--warning); }
+        .seat-bar-wrap { display: flex; align-items: center; gap: 10px; }
+        .seat-bar { display: inline-block; height: 8px; border-radius: 4px; background: var(--primary); min-width: 4px; }
+    </style>
+</head>
+<body>
+    <nav>
+        <span class="brand">IT Admin Panel</span>
+        <a href="/">Dashboard</a>
+        <a href="/users">Users</a>
+        <a href="/users/create">Create User</a>
+    </nav>
+    <div class="container">
+        {% with messages = get_flashed_messages(with_categories=true) %}
+        {% if messages %}
+            {% for category, message in messages %}
+            <div class="flash flash-{{ category }}">{{ message }}</div>
+            {% endfor %}
+        {% endif %}
+        {% endwith %}
+        {% block content %}{% endblock %}
+    </div>
+</body>
+</html>

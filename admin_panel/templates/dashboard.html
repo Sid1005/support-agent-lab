@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Dashboard</h1>
+<div class="stats">
+    <div class="stat-card">
+        <div class="number">{{ total }}</div>
+        <div class="label">Total Users</div>
+    </div>
+    <div class="stat-card">
+        <div class="number">{{ active }}</div>
+        <div class="label">Active</div>
+    </div>
+    <div class="stat-card">
+        <div class="number">{{ locked }}</div>
+        <div class="label">Locked</div>
+    </div>
+    <div class="stat-card">
+        <div class="number">{{ disabled }}</div>
+        <div class="label">Disabled</div>
+    </div>
+    <div class="stat-card">
+        <div class="number">{{ license_count }}</div>
+        <div class="label">Total Licenses</div>
+    </div>
+    <div class="stat-card stat-card-highlight">
+        <div class="number">{{ slack_pro_count }}</div>
+        <div class="label">Slack Pro Seats</div>
+    </div>
+</div>
+
+<div class="card">
+    <h2>License Breakdown</h2>
+    <table>
+        <thead>
+            <tr>
+                <th>Product</th>
+                <th>Seats in Use</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for row in license_breakdown %}
+            {% set slug = row.product|lower|replace(' ', '-') %}
+            <tr>
+                <td><span class="license-pill license-pill--{{ slug }}">{{ row.product }}</span></td>
+                <td>
+                    <span class="seat-bar-wrap">
+                        <span class="seat-bar" style="width: {{ [row.cnt * 20, 200] | min }}px;"></span>
+                        <strong>{{ row.cnt }}</strong>
+                    </span>
+                </td>
+            </tr>
+            {% endfor %}
+            {% if not license_breakdown %}
+            <tr><td colspan="2" class="empty-state">No licenses assigned.</td></tr>
+            {% endif %}
+        </tbody>
+    </table>
+</div>
+
+<div class="card">
+    <h2>Quick Actions</h2>
+    <p class="stack-gap">
+        <a href="/users" class="btn btn-primary">Manage Users</a>
+        <a href="/users/create" class="btn btn-success">Create New User</a>
+    </p>
+</div>
+{% endblock %}
