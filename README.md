@@ -2,21 +2,20 @@
 
 **[Check out the live demo here](https://sid1005.github.io/it-agent-lab/)**
 
-This is a browser agent that does real IT support tickets by actually clicking around a real admin panel, like a person would. No API shortcuts, no hardcoded button IDs, it literally looks at the screen and figures out what to click next. Around that agent I built a whole safety and grading system so I could actually prove it does the right thing instead of just trusting whatever it tells me. I ran a bunch of head to head evals comparing different models on the exact same tickets and put all the real results (including the screwups) on the demo site.
-
-Go click through the tabs on the demo, it's way easier to understand by looking at it than by reading this.
+This is a browser agent that does real IT support tickets by actually clicking around a real admin panel, like a person would.<br>
+No API shortcuts, no hardcoded button IDs.<br>
+Safety and grading system built around the agent. <br>
+Head to Head evals comparing different models on the exact same tickets. Groq vs Opencode.
 
 ## What's in here
 
 - **browser-use + Playwright** for the actual browsing, always running with the browser visible so you can watch it work
-- **Groq (llama-4-scout)** and **OpenCode Zen (Kimi K2.6, Qwen 3.7 Plus, and a bunch more I tested)** as swappable model backends, all vision on
+- **Groq (llama-4-scout)** and **OpenCode Zen (Kimi K2.6, Qwen 3.7 Plus)** as swappable model backends, all vision on
 - **Ollama** running a small model as a fast first pass filter on every ticket before anything else happens
 - **Groq gpt-oss-safeguard-20b** as a second, more serious safety check, this one is mandatory and fails closed (if it can't be reached, the ticket gets blocked, it doesn't just shrug and let it through)
 - **Presidio** to scrub PII like emails and phone numbers out of whatever the agent says back to you
 - **Flask + MongoDB** as the fake admin panel the agent operates on, plus a second target on real Notion pages
 - Plain JSONL logging for every single run so nothing is hidden, all the raw data used for the comparisons on the demo site came straight from these logs
-
-**[Demo site again in case you skipped it](https://sid1005.github.io/it-agent-lab/)**
 
 ## How it actually works
 
@@ -90,7 +89,3 @@ evals/tickets.json         the 7 tickets used in every eval run
 index.html                 the demo site, open it locally or check the hosted link up top
 save_notion_session.py     one time script to log into Notion and save your session
 ```
-
-## Where this came from
-
-This started as two separate side projects, one was an IT support browser agent, the other was an LLM eval arena with guardrails and observability built in. I mashed them together so the agent has something real to do and the arena has something real to grade. Everything that used to lean on Claude, Supabase, or regex pattern matching has been ripped out and replaced with the stuff listed above.
