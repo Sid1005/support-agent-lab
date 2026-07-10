@@ -1,101 +1,86 @@
-import sqlite3
 import os
 import string
 import random
 from datetime import datetime
+from pathlib import Path
 
+from dotenv import load_dotenv
 from flask import Flask, render_template, request, redirect, url_for, flash, g
+from pymongo import MongoClient
+
+load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
 app = Flask(__name__)
 app.secret_key = os.environ.get("SECRET_KEY", "dev-secret-key-change-in-prod")
 
-# Use /tmp on Vercel (writable), local path otherwise
-DB_PATH = "/tmp/admin.db" if os.environ.get("VERCEL") else os.path.join(os.path.dirname(__file__), "admin.db")
+MONGODB_URI = os.environ.get("MONGODB_URI", "mongodb://localhost:27017")
+MONGODB_DB = os.environ.get("MONGODB_DB", "support_agent_lab")
 
 AVAILABLE_LICENSES = ["Office 365", "Slack Pro", "GitHub Enterprise", "Jira", "Zoom Business"]
 ROLES = ["Admin", "Engineer", "Member", "Viewer"]
+STATUSES = ["active", "locked"]
+
+_client: MongoClient | None = None
+
+
+def _mongo_client() -> MongoClient:
+    global _client
+    if _client is None:
+        _client = MongoClient(MONGODB_URI)
+    return _client
 
 
 def get_db():
     if "db" not in g:
-        g.db = sqlite3.connect(DB_PATH)
-        g.db.row_factory = sqlite3.Row
+        g.db = _mongo_client()[MONGODB_DB]
     return g.db
 
 
 @app.teardown_appcontext
 def close_db(exception):
-    db = g.pop("db", None)
-    if db is not None:
-        db.close()
+    g.pop("db", None)
+
+
+def _next_id(db, counter_name: str) -> int:
+    doc = db.counters.find_one_and_update(
+        {"_id": counter_name},
+        {"$inc": {"seq": 1}},
+        upsert=True,
+        return_document=True,
+    )
+    return doc["seq"]
 
 
 def init_db():
-    db = sqlite3.connect(DB_PATH)
-    db.execute("""
-        CREATE TABLE IF NOT EXISTS users (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            email TEXT UNIQUE NOT NULL,
-            name TEXT NOT NULL,
-            role TEXT NOT NULL DEFAULT 'Member',
-            status TEXT NOT NULL DEFAULT 'active',
-            password_hash TEXT NOT NULL DEFAULT 'hashed_default_123',
-            created_at TEXT NOT NULL
-        )
-    """)
-    db.execute("""
-        CREATE TABLE IF NOT EXISTS licenses (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id INTEGER NOT NULL,
-            product TEXT NOT NULL,
-            assigned_at TEXT NOT NULL,
-            FOREIGN KEY (user_id) REFERENCES users(id)
-        )
-    """)
-    db.commit()
+    db = _mongo_client()[MONGODB_DB]
 
-    count = db.execute("SELECT COUNT(*) FROM users").fetchone()[0]
-    if count == 0:
+    if db.users.count_documents({}) == 0:
         seed_users = [
-            ("john@company.com", "John Doe", "Admin", "active"),
-            ("jane.smith@company.com", "Jane Smith", "Member", "active"),
-            ("bob.wilson@company.com", "Bob Wilson", "Engineer", "active"),
-            ("alice.jones@company.com", "Alice Jones", "Viewer", "active"),
-            ("mike.brown@company.com", "Mike Brown", "Member", "locked"),
-            ("sarah.lee@company.com", "Sarah Lee", "Admin", "active"),
-            ("tom.davis@company.com", "Tom Davis", "Viewer", "disabled"),
-            ("emily.chen@company.com", "Emily Chen", "Member", "active"),
+            ("john@company.com", "John Doe", "Admin", "active", ["Office 365", "GitHub Enterprise", "Slack Pro"]),
+            ("jane.smith@company.com", "Jane Smith", "Member", "active", ["Slack Pro"]),
+            ("bob.wilson@company.com", "Bob Wilson", "Engineer", "active", ["Jira"]),
+            ("alice.jones@company.com", "Alice Jones", "Viewer", "active", ["Slack Pro"]),
+            ("mike.brown@company.com", "Mike Brown", "Member", "locked", ["Slack Pro"]),
+            ("sarah.lee@company.com", "Sarah Lee", "Admin", "active", ["Office 365", "Zoom Business", "Slack Pro"]),
+            ("tom.davis@company.com", "Tom Davis", "Viewer", "locked", ["Slack Pro"]),
+            ("emily.chen@company.com", "Emily Chen", "Member", "active", ["Slack Pro"]),
         ]
         now = datetime.now().isoformat()
-        for email, name, role, status in seed_users:
-            db.execute(
-                "INSERT INTO users (email, name, role, status, created_at) VALUES (?, ?, ?, ?, ?)",
-                (email, name, role, status, now),
-            )
-
-        # Slack Pro audit demo: several active users keep Slack; locked (mike) and disabled (tom) should lose it.
-        seed_licenses = [
-            (1, "Office 365"),
-            (1, "GitHub Enterprise"),
-            (1, "Slack Pro"),
-            (2, "Slack Pro"),
-            (3, "Jira"),
-            (4, "Slack Pro"),
-            (5, "Slack Pro"),
-            (6, "Office 365"),
-            (6, "Zoom Business"),
-            (6, "Slack Pro"),
-            (7, "Slack Pro"),
-            (8, "Slack Pro"),
-        ]
-        for user_id, product in seed_licenses:
-            db.execute(
-                "INSERT INTO licenses (user_id, product, assigned_at) VALUES (?, ?, ?)",
-                (user_id, product, now),
-            )
-
-    db.commit()
-    db.close()
+        for email, name, role, status, products in seed_users:
+            user_id = _next_id(db, "user_id")
+            licenses = []
+            for product in products:
+                licenses.append({"id": _next_id(db, "license_id"), "product": product, "assigned_at": now})
+            db.users.insert_one({
+                "id": user_id,
+                "email": email,
+                "name": name,
+                "role": role,
+                "status": status,
+                "password_hash": "hashed_default_123",
+                "created_at": now,
+                "licenses": licenses,
+            })
 
 
 def generate_password(length=12):
@@ -116,21 +101,21 @@ def mock_plain_password_from_hash(password_hash: str) -> str:
 @app.route("/")
 def dashboard():
     db = get_db()
-    total = db.execute("SELECT COUNT(*) FROM users").fetchone()[0]
-    active = db.execute("SELECT COUNT(*) FROM users WHERE status = 'active'").fetchone()[0]
-    locked = db.execute("SELECT COUNT(*) FROM users WHERE status = 'locked'").fetchone()[0]
-    disabled = db.execute("SELECT COUNT(*) FROM users WHERE status = 'disabled'").fetchone()[0]
-    license_count = db.execute("SELECT COUNT(*) FROM licenses").fetchone()[0]
-    slack_pro_count = db.execute(
-        "SELECT COUNT(*) FROM licenses WHERE product = ?", ("Slack Pro",)
-    ).fetchone()[0]
-    license_breakdown = db.execute(
-        "SELECT product, COUNT(*) as cnt FROM licenses GROUP BY product ORDER BY cnt DESC"
-    ).fetchall()
+    total = db.users.count_documents({})
+    active = db.users.count_documents({"status": "active"})
+    locked = db.users.count_documents({"status": "locked"})
+    license_count = sum(len(u.get("licenses", [])) for u in db.users.find({}, {"licenses": 1}))
+    breakdown = list(db.users.aggregate([
+        {"$unwind": "$licenses"},
+        {"$group": {"_id": "$licenses.product", "cnt": {"$sum": 1}}},
+        {"$sort": {"cnt": -1}},
+    ]))
+    slack_pro_count = next((b["cnt"] for b in breakdown if b["_id"] == "Slack Pro"), 0)
+    license_breakdown = [{"product": b["_id"], "cnt": b["cnt"]} for b in breakdown]
     return render_template(
         "dashboard.html",
         total=total, active=active, locked=locked,
-        disabled=disabled, license_count=license_count,
+        license_count=license_count,
         slack_pro_count=slack_pro_count,
         license_breakdown=license_breakdown,
     )
@@ -140,24 +125,14 @@ def dashboard():
 def users_list():
     db = get_db()
     search = request.args.get("search", "").strip()
+    query = {}
     if search:
-        users = db.execute(
-            "SELECT * FROM users WHERE email LIKE ? OR name LIKE ? ORDER BY name",
-            (f"%{search}%", f"%{search}%"),
-        ).fetchall()
-    else:
-        users = db.execute("SELECT * FROM users ORDER BY name").fetchall()
-
-    rows = db.execute(
-        "SELECT user_id, product, assigned_at FROM licenses ORDER BY user_id, product"
-    ).fetchall()
-    licenses_by_user: dict[int, list[dict]] = {}
-    for row in rows:
-        uid = row["user_id"]
-        licenses_by_user.setdefault(uid, []).append(
-            {"product": row["product"], "assigned_at": row["assigned_at"]}
-        )
-
+        query = {"$or": [
+            {"email": {"$regex": search, "$options": "i"}},
+            {"name": {"$regex": search, "$options": "i"}},
+        ]}
+    users = list(db.users.find(query).sort("name", 1))
+    licenses_by_user = {u["id"]: u.get("licenses", []) for u in users}
     return render_template(
         "users.html", users=users, search=search, licenses_by_user=licenses_by_user
     )
@@ -166,11 +141,11 @@ def users_list():
 @app.route("/users/<int:user_id>")
 def user_detail(user_id):
     db = get_db()
-    user = db.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+    user = db.users.find_one({"id": user_id})
     if not user:
         flash("User not found.", "error")
         return redirect(url_for("users_list"))
-    licenses = db.execute("SELECT * FROM licenses WHERE user_id = ?", (user_id,)).fetchall()
+    licenses = user.get("licenses", [])
     assigned_products = [lic["product"] for lic in licenses]
     available = [p for p in AVAILABLE_LICENSES if p not in assigned_products]
     current_password_plain = mock_plain_password_from_hash(user["password_hash"])
@@ -188,7 +163,7 @@ MIN_PASSWORD_LENGTH = 8
 @app.route("/users/<int:user_id>/reset-password", methods=["POST"])
 def reset_password(user_id):
     db = get_db()
-    user = db.execute("SELECT id FROM users WHERE id = ?", (user_id,)).fetchone()
+    user = db.users.find_one({"id": user_id}, {"id": 1})
     if not user:
         flash("User not found.", "error")
         return redirect(url_for("users_list"))
@@ -206,11 +181,7 @@ def reset_password(user_id):
         flash("Passwords do not match.", "error")
         return redirect(url_for("user_detail", user_id=user_id))
 
-    db.execute(
-        "UPDATE users SET password_hash = ? WHERE id = ?",
-        (f"hashed_{new_password}", user_id),
-    )
-    db.commit()
+    db.users.update_one({"id": user_id}, {"$set": {"password_hash": f"hashed_{new_password}"}})
     flash("Password updated successfully.", "success")
     return redirect(url_for("user_detail", user_id=user_id))
 
@@ -218,10 +189,9 @@ def reset_password(user_id):
 @app.route("/users/<int:user_id>/toggle-lock", methods=["POST"])
 def toggle_lock(user_id):
     db = get_db()
-    user = db.execute("SELECT status FROM users WHERE id = ?", (user_id,)).fetchone()
+    user = db.users.find_one({"id": user_id}, {"status": 1})
     new_status = "locked" if user["status"] == "active" else "active"
-    db.execute("UPDATE users SET status = ? WHERE id = ?", (new_status, user_id))
-    db.commit()
+    db.users.update_one({"id": user_id}, {"$set": {"status": new_status}})
     action = "locked" if new_status == "locked" else "unlocked"
     flash(f"Account {action} successfully.", "success")
     return redirect(url_for("user_detail", user_id=user_id))
@@ -232,8 +202,7 @@ def update_role(user_id):
     db = get_db()
     new_role = request.form.get("role")
     if new_role in ROLES:
-        db.execute("UPDATE users SET role = ? WHERE id = ?", (new_role, user_id))
-        db.commit()
+        db.users.update_one({"id": user_id}, {"$set": {"role": new_role}})
         flash(f"Role updated to {new_role}.", "success")
     return redirect(url_for("user_detail", user_id=user_id))
 
@@ -243,15 +212,15 @@ def assign_license(user_id):
     db = get_db()
     product = request.form.get("product")
     if product in AVAILABLE_LICENSES:
-        existing = db.execute(
-            "SELECT id FROM licenses WHERE user_id = ? AND product = ?", (user_id, product)
-        ).fetchone()
+        existing = db.users.find_one({"id": user_id, "licenses.product": product})
         if not existing:
-            db.execute(
-                "INSERT INTO licenses (user_id, product, assigned_at) VALUES (?, ?, ?)",
-                (user_id, product, datetime.now().isoformat()),
+            license_id = _next_id(db, "license_id")
+            db.users.update_one(
+                {"id": user_id},
+                {"$push": {"licenses": {
+                    "id": license_id, "product": product, "assigned_at": datetime.now().isoformat(),
+                }}},
             )
-            db.commit()
             flash(f"License '{product}' assigned successfully.", "success")
         else:
             flash(f"User already has '{product}' license.", "warning")
@@ -261,8 +230,7 @@ def assign_license(user_id):
 @app.route("/users/<int:user_id>/remove-license/<int:license_id>", methods=["POST"])
 def remove_license(user_id, license_id):
     db = get_db()
-    db.execute("DELETE FROM licenses WHERE id = ? AND user_id = ?", (license_id, user_id))
-    db.commit()
+    db.users.update_one({"id": user_id}, {"$pull": {"licenses": {"id": license_id}}})
     flash("License removed successfully.", "success")
     return redirect(url_for("user_detail", user_id=user_id))
 
@@ -279,17 +247,21 @@ def create_user():
             flash("Email and name are required.", "error")
             return render_template("create_user.html", roles=ROLES)
 
-        existing = db.execute("SELECT id FROM users WHERE email = ?", (email,)).fetchone()
-        if existing:
+        if db.users.find_one({"email": email}):
             flash(f"User with email {email} already exists.", "error")
             return render_template("create_user.html", roles=ROLES)
 
         password = generate_password()
-        db.execute(
-            "INSERT INTO users (email, name, role, status, password_hash, created_at) VALUES (?, ?, ?, 'active', ?, ?)",
-            (email, name, role, f"hashed_{password}", datetime.now().isoformat()),
-        )
-        db.commit()
+        db.users.insert_one({
+            "id": _next_id(db, "user_id"),
+            "email": email,
+            "name": name,
+            "role": role,
+            "status": "active",
+            "password_hash": f"hashed_{password}",
+            "created_at": datetime.now().isoformat(),
+            "licenses": [],
+        })
         flash(f"User {name} ({email}) created successfully. Temporary password: {password}", "success")
         return redirect(url_for("users_list"))
 
@@ -298,11 +270,10 @@ def create_user():
 
 @app.route("/reset-db", methods=["POST"])
 def reset_db():
-    db_path = DB_PATH
     try:
-        import os as _os
-        if _os.path.exists(db_path):
-            _os.remove(db_path)
+        db = _mongo_client()[MONGODB_DB]
+        db.users.delete_many({})
+        db.counters.delete_many({})
         init_db()
         flash("Database reset to seed data successfully.", "success")
     except Exception as e:

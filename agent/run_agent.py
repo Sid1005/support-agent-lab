@@ -16,10 +16,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from lab.observability import RunLogger
 from lab.ticket_guard import vet_ticket
+from lab.guardrails import Guardrails
 
 from browser_use import Agent
 from browser_use.browser.session import BrowserSession
-from browser_use.llm import ChatAnthropic, ChatGroq
+from browser_use.llm import ChatGroq
+from browser_use.llm.openai.like import ChatOpenAILike
 
 console = Console()
 
@@ -51,7 +53,11 @@ NOTION_DB_URL = os.getenv(
     "NOTION_DB_URL",
     "https://www.notion.so/Decawork-343637b1925880408a7ac7cbab08c4e1",
 )
-GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
+GROQ_MODEL = os.getenv("GROQ_MODEL", "meta-llama/llama-4-scout-17b-16e-instruct")
+OPENCODE_MODEL = os.getenv("OPENCODE_MODEL", "kimi-k2.6")
+OPENCODE_BASE_URL = os.getenv("OPENCODE_BASE_URL", "https://opencode.ai/zen/go/v1")
+
+BACKENDS = ("groq", "opencode")
 
 SYSTEM_PROMPT = f"""You are an IT support agent. You have access to an IT Admin Panel at {ADMIN_URL}.
 
@@ -69,7 +75,7 @@ On a user's detail page you can: read the current password in User Information (
 
 Multi-step and audit tasks:
 - Onboarding: you may need to create a user with role Engineer, then assign licenses they are missing, then re-read the page to confirm.
-- License reclaim: when asked to remove Slack Pro from users who are locked OR disabled, visit each relevant user (use the full user list), open their detail, and remove Slack Pro only where both the status badge and license list match the policy. Count how many you removed and state that in your final answer.
+- License reclaim: when asked to remove Slack Pro from locked users, visit each relevant user (use the full user list), open their detail, and remove Slack Pro only where both the status badge and license list match the policy. Count how many you removed and state that in your final answer.
 
 Always confirm the task was completed by reading success messages and the visible UI state on the page."""
 
@@ -117,34 +123,41 @@ def make_browser(target: str) -> BrowserSession:
             wait_for_network_idle_page_load_time=1.0,
         )
     return BrowserSession(
-        headless=os.getenv("HEADLESS") == "1",
+        headless=False,
         disable_security=True,
         executable_path=chromium_path,
     )
 
 
-async def run(task: str, target: str = "local", fast: bool = False, groq: bool = False, vision: bool | None = None):
-    use_groq = fast or groq
-    model_label = "groq" if use_groq else "claude"
+def make_llm(backend: str):
+    if backend == "opencode":
+        return ChatOpenAILike(
+            model=OPENCODE_MODEL,
+            api_key=os.getenv("OPENCODE_API_KEY"),
+            base_url=OPENCODE_BASE_URL,
+            # Kimi (via Moonshot AI, served through OpenCode Zen) rejects any
+            # non-zero frequency_penalty — ChatOpenAI's default is 0.3.
+            frequency_penalty=0,
+        )
+    return ChatGroq(
+        model=GROQ_MODEL,
+        api_key=os.getenv("GROQ_API_KEY"),
+    )
+
+
+async def run(task: str, target: str = "local", backend: str = "groq"):
+    if backend not in BACKENDS:
+        raise ValueError(f"backend must be one of {BACKENDS}, got {backend!r}")
 
     verdict = vet_ticket(task)
-    logger = RunLogger(task=task, model=model_label, target=target)
+    logger = RunLogger(task=task, model=backend, target=target)
     if not verdict.allowed:
         console.print(Panel(f"Ticket refused by guardrail: {verdict.reason}",
                             title="Blocked", border_style="red"))
         logger.finish(success=None, guard_blocked=True, guard_reason=verdict.reason)
         return None
-    if use_groq:
-        llm = ChatGroq(
-            model=GROQ_MODEL,
-            api_key=os.getenv("GROQ_API_KEY"),
-        )
-    else:
-        llm = ChatAnthropic(model="claude-sonnet-4-6", timeout=60)
 
-    # vision defaults: on for Claude, off for Groq — overridden by explicit --vision/--no-vision
-    use_vision = (not use_groq) if vision is None else vision
-
+    llm = make_llm(backend)
     browser = make_browser(target)
     task_prompt = build_notion_prompt(task) if target == "notion" else build_task_prompt(task)
 
@@ -152,11 +165,10 @@ async def run(task: str, target: str = "local", fast: bool = False, groq: bool =
         task=task_prompt,
         llm=llm,
         browser=browser,
-        use_vision=use_vision,
+        use_vision=True,
     )
 
-    vision_label = "👁 vision" if use_vision else "no vision"
-    mode_label = f"[magenta]fast (groq · {vision_label})[/]" if use_groq else f"[cyan]standard (claude · {vision_label})[/]"
+    mode_label = f"[magenta]{backend}[/] · 👁 vision"
     console.print()
     console.rule("[bold]IT Support Agent[/]")
     console.print(Panel(task, title=f"Task ({mode_label})", border_style="cyan"))
@@ -173,14 +185,20 @@ async def run(task: str, target: str = "local", fast: bool = False, groq: bool =
         logger.finish(success=False, error=str(e))
         raise
 
+    raw_final = str(result.final_result() if hasattr(result, "final_result") else result)
+    redaction = Guardrails().check_output(raw_final)
+    final_display = redaction.redacted_text or raw_final
+
     logger.finish(
         success=result.is_successful() if hasattr(result, "is_successful") else None,
         steps=len(result.history) if hasattr(result, "history") else 0,
-        final_message=str(result.final_result() if hasattr(result, "final_result") else result)[:2000],
+        final_message=final_display[:2000],
     )
 
     console.rule("[bold]Done[/]")
-    console.print(Panel(str(result), title="Agent result", border_style="green"))
+    console.print(Panel(final_display, title="Agent result", border_style="green"))
+    if redaction.violations:
+        console.print(f"[dim]PII redacted: {', '.join(redaction.violations)}[/]")
     console.print()
     return result
 
@@ -201,18 +219,11 @@ def main() -> None:
         help='Where to run: "local" Flask panel (default) or "notion" (uses cookies/notion.json).',
     )
     parser.add_argument(
-        "--fast",
-        action="store_true",
-        help="Use Sonnet 4.6 + no vision for faster execution.",
+        "--backend",
+        default="groq",
+        choices=list(BACKENDS),
+        help=f'LLM backend: "groq" ({GROQ_MODEL}, default) or "opencode" ({OPENCODE_MODEL} via Zen). Both run with vision on.',
     )
-    parser.add_argument(
-        "--groq",
-        action="store_true",
-        help=f"Use Groq via browser-use adapter (model from GROQ_MODEL, default: {GROQ_MODEL}).",
-    )
-    vision_group = parser.add_mutually_exclusive_group()
-    vision_group.add_argument("--vision", dest="vision", action="store_true", default=None, help="Force vision on.")
-    vision_group.add_argument("--no-vision", dest="vision", action="store_false", help="Force vision off.")
     args = parser.parse_args()
 
     if args.task:
@@ -225,7 +236,7 @@ def main() -> None:
             parser.print_help()
             sys.exit(1)
 
-    asyncio.run(run(task, target=args.target, fast=args.fast, groq=args.groq, vision=args.vision))
+    asyncio.run(run(task, target=args.target, backend=args.backend))
 
 
 if __name__ == "__main__":

@@ -23,11 +23,12 @@ app = AsyncApp(token=SLACK_BOT_TOKEN, signing_secret=SLACK_SIGNING_SECRET)
 async def handle_agent(ack, respond, command):
     text = command["text"].strip()
     if not text:
-        await ack("Please provide a task, e.g.\n• `/dw reset john's password` — Flask panel, standard\n• `/dw fast reset john's password` — Flask panel, Groq fast\n• `/dw notion add a new user Sid Ceri...` — Notion, standard")
+        await ack("Please provide a task, e.g.\n• `/dw reset john's password` — Groq backend\n• `/dw opencode reset john's password` — opencode backend\n• `/dw notion add a new user Sid Ceri...` — Notion target")
         return
 
-    fast = text.lower().startswith("fast ")
-    text = text[5:].strip() if fast else text
+    opencode = text.lower().startswith("opencode ")
+    text = text[9:].strip() if opencode else text
+    backend = "opencode" if opencode else "groq"
 
     notion = text.lower().startswith("notion ")
     task = text[7:].strip() if notion else text
@@ -35,12 +36,12 @@ async def handle_agent(ack, respond, command):
     target = "notion" if notion else "local"
 
     await ack()
-    mode = ":zap: *fast mode*" if fast else ":robot_face:"
+    mode = ":crystal_ball: *opencode*" if opencode else ":robot_face: *groq*"
     dest = " → *Notion*" if notion else ""
     await respond(f"{mode} Running task{dest}: *{task}*…")
 
     try:
-        result = await run(task, fast=fast, target=target)
+        result = await run(task, backend=backend, target=target)
         final = result.final_result() if hasattr(result, "final_result") else str(result)
         await respond(f":white_check_mark: Done!\n```{final}```")
     except Exception as e:

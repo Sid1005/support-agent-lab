@@ -1,8 +1,8 @@
 """Run-level observability for browser-agent executions.
 
 JSONL-first: every run appends one record to runs/runs.jsonl so the lab works
-with zero external services. If Supabase is configured (SUPABASE_URL +
-SUPABASE_SERVICE_KEY), records are mirrored there too.
+with zero external services. If MONGODB_URI is configured, records are
+mirrored to a `runs` collection there too.
 """
 
 from __future__ import annotations
@@ -20,11 +20,11 @@ RUNS_DIR = Path(__file__).resolve().parent.parent / "runs"
 RUNS_FILE = RUNS_DIR / "runs.jsonl"
 
 try:
-    from supabase import create_client
+    from pymongo import MongoClient
 
-    _SUPABASE_AVAILABLE = True
+    _MONGO_AVAILABLE = True
 except ImportError:
-    _SUPABASE_AVAILABLE = False
+    _MONGO_AVAILABLE = False
 
 
 @dataclass
@@ -75,15 +75,15 @@ class RunLogger:
         RUNS_DIR.mkdir(exist_ok=True)
         with RUNS_FILE.open("a") as f:
             f.write(json.dumps(asdict(r)) + "\n")
-        self._mirror_supabase(r)
+        self._mirror_mongo(r)
 
-    def _mirror_supabase(self, r: RunRecord) -> None:
-        url = os.getenv("SUPABASE_URL", "")
-        key = os.getenv("SUPABASE_SERVICE_KEY", "")
-        if not (url and key and _SUPABASE_AVAILABLE):
+    def _mirror_mongo(self, r: RunRecord) -> None:
+        uri = os.getenv("MONGODB_URI", "")
+        if not (uri and _MONGO_AVAILABLE):
             return
         try:
-            create_client(url, key).table("agent_runs").insert(asdict(r)).execute()
+            db_name = os.getenv("MONGODB_DB", "support_agent_lab")
+            MongoClient(uri)[db_name].runs.insert_one(asdict(r))
         except Exception:
             pass  # observability must never break the agent
 

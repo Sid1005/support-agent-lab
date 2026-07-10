@@ -1,6 +1,6 @@
 # Secrets
 .env
-.env.*
+!.env.example
 
 # Cookies / sessions
 cookies/notion.json
@@ -19,5 +19,4 @@ build/
 
 # lab artifacts
 runs/
-admin_panel/admin.db
 evals/results.json

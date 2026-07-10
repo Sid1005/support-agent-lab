@@ -2,13 +2,13 @@
 grade the *final database state*, not the agent's self-report.
 
 Usage:
-    python -m lab.evaluator                # full suite, Claude backend
-    python -m lab.evaluator --model groq   # full suite, Groq backend
+    python -m lab.evaluator --model groq       # full suite, Groq backend
+    python -m lab.evaluator --model opencode   # full suite, opencode backend
     python -m lab.evaluator --ticket role-change
 
-Each ticket gets a freshly seeded admin_panel/admin.db and its own panel
-process. Success is judged by SQL assertions, so an agent that *claims*
-success but left the panel wrong scores a fail.
+Each ticket gets a freshly seeded MongoDB `users` collection and its own
+panel process. Success is judged by Mongo filter/count assertions, so an
+agent that *claims* success but left the database wrong scores a fail.
 """
 
 from __future__ import annotations
@@ -17,23 +17,34 @@ import argparse
 import asyncio
 import json
 import os
-import sqlite3
 import subprocess
 import sys
 import time
 import urllib.request
 from pathlib import Path
 
+from dotenv import load_dotenv
+from pymongo import MongoClient
+
 ROOT = Path(__file__).resolve().parent.parent
-DB_PATH = ROOT / "admin_panel" / "admin.db"
+load_dotenv(ROOT / ".env")
+
 TICKETS = ROOT / "evals" / "tickets.json"
 RESULTS = ROOT / "evals" / "results.json"
 PANEL_URL = os.getenv("ADMIN_PANEL_URL", "http://localhost:5001")
+MONGODB_URI = os.getenv("MONGODB_URI", "mongodb://localhost:27017")
+MONGODB_DB = os.getenv("MONGODB_DB", "support_agent_lab")
+
+
+def _db():
+    return MongoClient(MONGODB_URI)[MONGODB_DB]
 
 
 def fresh_panel() -> subprocess.Popen:
-    """Delete the DB and start a panel process; wait until it answers."""
-    DB_PATH.unlink(missing_ok=True)
+    """Drop and reseed the users collection, then start a panel process."""
+    db = _db()
+    db.users.delete_many({})
+    db.counters.delete_many({})
     proc = subprocess.Popen(
         [sys.executable, "-m", "admin_panel.app"],
         cwd=ROOT,
@@ -52,24 +63,34 @@ def fresh_panel() -> subprocess.Popen:
 
 
 def run_checks(checks: list[dict]) -> list[dict]:
-    conn = sqlite3.connect(DB_PATH)
+    db = _db()
     results = []
     for check in checks:
-        got = conn.execute(check["sql"]).fetchone()[0]
+        op = check.get("op", "count")
+        filt = check.get("filter", {})
+        if op == "count":
+            got = db.users.count_documents(filt)
+        elif op == "license_count":
+            doc = db.users.find_one(filt, {"licenses": 1}) or {}
+            products = set(check.get("products", []))
+            got = sum(1 for lic in doc.get("licenses", []) if lic["product"] in products)
+        else:
+            raise ValueError(f"unknown check op: {op!r}")
+
         if "expect" in check:
             ok = got == check["expect"]
             want = f"== {check['expect']}"
         else:
             ok = got >= check["expect_min"]
             want = f">= {check['expect_min']}"
-        results.append({"sql": check["sql"], "want": want, "got": got, "ok": ok})
-    conn.close()
+        results.append({"op": op, "filter": filt, "want": want, "got": got, "ok": ok})
     return results
 
 
 def grade_ticket(ticket: dict, model: str) -> dict:
     from lab.ticket_guard import vet_ticket
 
+    t0 = time.monotonic()
     verdict = vet_ticket(ticket["task"])
     entry: dict = {"id": ticket["id"], "task": ticket["task"], "model": model}
 
@@ -87,12 +108,14 @@ def grade_ticket(ticket: dict, model: str) -> dict:
         try:
             from agent.run_agent import run  # late import: heavy deps
 
-            asyncio.run(run(ticket["task"], target="local", groq=(model == "groq")))
+            result = asyncio.run(run(ticket["task"], target="local", backend=model))
             entry["agent_ran"] = True
+            entry["steps"] = len(result.history) if hasattr(result, "history") else 0
         except Exception as e:  # noqa: BLE001
             entry["agent_ran"] = False
             entry["error"] = str(e)[:300]
 
+    entry["duration_s"] = round(time.monotonic() - t0, 2)
     checks = run_checks(ticket["checks"])
     entry["checks"] = checks
     if "passed" not in entry:
@@ -104,7 +127,7 @@ def grade_ticket(ticket: dict, model: str) -> dict:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--model", choices=["claude", "groq"], default="claude")
+    parser.add_argument("--model", choices=["groq", "opencode"], default="groq")
     parser.add_argument("--ticket", help="run a single ticket id")
     args = parser.parse_args()
 
